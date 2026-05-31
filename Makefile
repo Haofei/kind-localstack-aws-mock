@@ -2,7 +2,7 @@ PATH := $(CURDIR)/.local/bin:$(PATH)
 
 SHELL := /bin/bash
 
-.PHONY: up bootstrap verify status down purge-state demo-node-s3 quickstart
+.PHONY: up bootstrap verify status down purge-state demo-node-s3 demo-node-iam-deny quickstart
 
 quickstart:
 	./scripts/quickstart.sh
@@ -19,10 +19,12 @@ verify:
 demo-node-s3:
 	./scripts/run-node-s3-example.sh
 
+demo-node-iam-deny:
+	./scripts/run-node-iam-deny-example.sh
+
 status:
-	kubectl config use-context kind-aws-mock >/dev/null
-	kubectl get pods -A
-	kubectl get pvc -A
+	docker ps --filter name=minio-sandbox
+	@if [ -d .local/state/minio ]; then ls -la .local/state/minio; else echo '.local/state/minio is missing'; fi
 
 down:
 	./scripts/teardown.sh

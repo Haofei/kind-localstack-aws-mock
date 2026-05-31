@@ -1,0 +1,33 @@
+name: MinIO CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run quickstart
+        run: ./scripts/quickstart.sh
+
+      - name: Run Node MinIO prefix policy demo
+        run: ./scripts/run-node-s3-example.sh
+
+      - name: Run Node CreateBucket deny demo
+        run: ./scripts/run-node-iam-deny-example.sh
+
+      - name: Teardown stack
+        if: always()
+        run: ./scripts/teardown.sh --purge-state

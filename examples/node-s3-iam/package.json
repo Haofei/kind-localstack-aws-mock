@@ -1,9 +1,8 @@
 {
-  "name": "node-s3-iam-demo",
+  "name": "node-minio-policy-demo",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.0.0",
-    "@aws-sdk/client-sts": "^3.0.0"
+    "@aws-sdk/client-s3": "^3.0.0"
   }
 }

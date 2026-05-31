@@ -1,117 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOCAL_BIN_DIR="$REPO_ROOT/.local/bin"
-TOOLS_CACHE_DIR="$REPO_ROOT/.local/cache"
+ENV_FILE="$REPO_ROOT/.env"
+STATE_DIR="$REPO_ROOT/.local/state/minio"
+MINIO_DATA_DIR="$STATE_DIR/data"
 
-CLUSTER_NAME="aws-mock"
-KIND_CONTEXT="kind-$CLUSTER_NAME"
-LOCALSTACK_NAMESPACE="localstack"
-LOCALSTACK_RELEASE="localstack"
-LOCALSTACK_CHART="localstack/localstack"
-LOCALSTACK_CHART_VERSION="0.7.0"
-LOCALSTACK_VALUES="$REPO_ROOT/helm/localstack-values.yaml"
-LOCALSTACK_URL="http://localhost:4566"
-LOCAL_PATH_MANIFEST_URL="https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.36/deploy/local-path-storage.yaml"
-STATE_DIR="$REPO_ROOT/.local/state/local-path-provisioner"
-RENDERED_DIR="$REPO_ROOT/.rendered"
-RENDERED_KIND_CONFIG="$RENDERED_DIR/kind-config.yaml"
-AWS_REGION="us-east-1"
-AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.13.28}"
-KIND_VERSION="${KIND_VERSION:-v0.29.0}"
-KUBECTL_VERSION="${KUBECTL_VERSION:-v1.35.0}"
-HELM_VERSION="${HELM_VERSION:-v3.19.0}"
+load_repo_env() {
+  if [[ ! -f "$ENV_FILE" ]]; then
+    return
+  fi
+
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+}
+
+load_repo_env
+
+MINIO_CONTAINER_NAME="${MINIO_CONTAINER_NAME:-minio-sandbox}"
+MINIO_IMAGE="${MINIO_IMAGE:-minio/minio:latest}"
+MINIO_MC_IMAGE="${MINIO_MC_IMAGE:-minio/mc:latest}"
+MINIO_ROOT_USER="${MINIO_ROOT_USER:-minioadmin}"
+MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:-minioadmin123}"
+MINIO_API_PORT="${MINIO_API_PORT:-9000}"
+MINIO_CONSOLE_PORT="${MINIO_CONSOLE_PORT:-9001}"
+MINIO_DEFAULT_BUCKET="${MINIO_DEFAULT_BUCKET:-minio-policy-demo}"
+AWS_REGION="${AWS_REGION:-us-east-1}"
 HOST_OS="$(uname -s)"
-HOST_ARCH="$(uname -m)"
 
-export PATH="$LOCAL_BIN_DIR:$PATH"
-export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
-export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
-export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-$AWS_REGION}"
-export AWS_EC2_METADATA_DISABLED="true"
-export AWS_PAGER=""
-
-normalize_os() {
-  case "$1" in
-    Darwin)
-      printf 'darwin'
-      ;;
-    Linux)
-      printf 'linux'
-      ;;
-    *)
-      printf 'Unsupported OS: %s\n' "$1" >&2
-      exit 1
-      ;;
-  esac
-}
-
-normalize_arch() {
-  case "$1" in
-    x86_64|amd64)
-      printf 'amd64'
-      ;;
-    arm64|aarch64)
-      printf 'arm64'
-      ;;
-    *)
-      printf 'Unsupported architecture: %s\n' "$1" >&2
-      exit 1
-      ;;
-  esac
-}
-
-ensure_local_dirs() {
-  mkdir -p "$LOCAL_BIN_DIR" "$TOOLS_CACHE_DIR" "$STATE_DIR" "$RENDERED_DIR"
-}
-
-download_file() {
-  local url="$1"
-  local output_path="$2"
-
-  curl -fsSL "$url" -o "$output_path"
-}
-
-install_kind() {
-  local os_name arch_name download_path
-
-  os_name="$(normalize_os "$HOST_OS")"
-  arch_name="$(normalize_arch "$HOST_ARCH")"
-  download_path="$TOOLS_CACHE_DIR/kind-${KIND_VERSION}-${os_name}-${arch_name}"
-
-  printf 'Installing kind %s into %s\n' "$KIND_VERSION" "$LOCAL_BIN_DIR"
-  download_file "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-${os_name}-${arch_name}" "$download_path"
-  install -m 0755 "$download_path" "$LOCAL_BIN_DIR/kind"
-}
-
-install_kubectl() {
-  local os_name arch_name download_path
-
-  os_name="$(normalize_os "$HOST_OS")"
-  arch_name="$(normalize_arch "$HOST_ARCH")"
-  download_path="$TOOLS_CACHE_DIR/kubectl-${KUBECTL_VERSION}-${os_name}-${arch_name}"
-
-  printf 'Installing kubectl %s into %s\n' "$KUBECTL_VERSION" "$LOCAL_BIN_DIR"
-  download_file "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/${os_name}/${arch_name}/kubectl" "$download_path"
-  install -m 0755 "$download_path" "$LOCAL_BIN_DIR/kubectl"
-}
-
-install_helm() {
-  local os_name arch_name tarball_path temp_dir
-
-  os_name="$(normalize_os "$HOST_OS")"
-  arch_name="$(normalize_arch "$HOST_ARCH")"
-  tarball_path="$TOOLS_CACHE_DIR/helm-${HELM_VERSION}-${os_name}-${arch_name}.tar.gz"
-  temp_dir="$(mktemp -d)"
-
-  printf 'Installing helm %s into %s\n' "$HELM_VERSION" "$LOCAL_BIN_DIR"
-  download_file "https://get.helm.sh/helm-${HELM_VERSION}-${os_name}-${arch_name}.tar.gz" "$tarball_path"
-  tar -C "$temp_dir" -xzf "$tarball_path"
-  install -m 0755 "$temp_dir/${os_name}-${arch_name}/helm" "$LOCAL_BIN_DIR/helm"
-  rm -rf "$temp_dir"
-}
+export AWS_DEFAULT_REGION="$AWS_REGION"
 
 require_command() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -120,74 +41,119 @@ require_command() {
   }
 }
 
-ensure_cli_tool() {
-  local tool_name="$1"
-
-  if command -v "$tool_name" >/dev/null 2>&1; then
-    return
-  fi
-
-  require_command curl
-  ensure_local_dirs
-
-  case "$tool_name" in
-    kind)
-      install_kind
-      ;;
-    kubectl)
-      install_kubectl
-      ;;
-    helm)
-      require_command tar
-      install_helm
-      ;;
-    *)
-      printf 'Unsupported managed tool: %s\n' "$tool_name" >&2
-      exit 1
-      ;;
-  esac
+ensure_local_dirs() {
+  mkdir -p "$MINIO_DATA_DIR"
 }
 
 ensure_prereqs() {
+  require_command curl
   require_command docker
-  ensure_cli_tool kind
-  ensure_cli_tool kubectl
-  ensure_cli_tool helm
+  ensure_local_dirs
   docker info >/dev/null
 }
 
-cluster_exists() {
-  kind get clusters | grep -qx "$CLUSTER_NAME"
+minio_host_endpoint() {
+  printf 'http://localhost:%s\n' "$MINIO_API_PORT"
 }
 
-ensure_kind_context() {
-  kubectl config use-context "$KIND_CONTEXT" >/dev/null
+minio_console_endpoint() {
+  printf 'http://localhost:%s\n' "$MINIO_CONSOLE_PORT"
 }
 
-render_kind_config() {
-  ensure_local_dirs
-  sed "s|__LOCAL_PATH_ROOT__|$STATE_DIR|g" "$REPO_ROOT/kind/kind-config.tmpl.yaml" > "$RENDERED_KIND_CONFIG"
-}
-
-host_aws_cli_works() {
-  command -v aws >/dev/null 2>&1 || return 1
-  aws --version >/dev/null 2>&1
-}
-
-aws_local() {
-  if host_aws_cli_works; then
-    aws --no-cli-pager --endpoint-url="$LOCALSTACK_URL" --region "$AWS_REGION" "$@"
+minio_docker_host() {
+  if [[ "$HOST_OS" == "Linux" ]]; then
+    printf '127.0.0.1'
     return
   fi
 
-  local endpoint_url="$LOCALSTACK_URL"
-  local -a docker_args=(run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION -e AWS_EC2_METADATA_DISABLED -e AWS_PAGER -v "$PWD:/work" -w /work)
+  printf 'host.docker.internal'
+}
+
+minio_docker_endpoint() {
+  printf 'http://%s:%s\n' "$(minio_docker_host)" "$MINIO_API_PORT"
+}
+
+mc_local() {
+  local endpoint host_with_port
+  endpoint="$(minio_docker_endpoint)"
+  host_with_port="${endpoint#http://}"
+
+  local -a docker_args=(run --rm -e "MC_HOST_local=http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@${host_with_port}")
 
   if [[ "$HOST_OS" == "Linux" ]]; then
     docker_args+=(--network host)
-  else
-    endpoint_url="http://host.docker.internal:4566"
   fi
 
-  docker "${docker_args[@]}" "$AWS_CLI_IMAGE" --no-cli-pager --endpoint-url="$endpoint_url" --region "$AWS_REGION" "$@"
+  docker "${docker_args[@]}" "$MINIO_MC_IMAGE" "$@"
+}
+
+mc_local_with_mount() {
+  local host_path="$1"
+  shift
+
+  local endpoint host_with_port
+  endpoint="$(minio_docker_endpoint)"
+  host_with_port="${endpoint#http://}"
+
+  local -a docker_args=(run --rm -e "MC_HOST_local=http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@${host_with_port}" -v "$host_path:/work")
+
+  if [[ "$HOST_OS" == "Linux" ]]; then
+    docker_args+=(--network host)
+  fi
+
+  docker "${docker_args[@]}" "$MINIO_MC_IMAGE" "$@"
+}
+
+minio_container_exists() {
+  docker ps -a --format '{{.Names}}' | grep -qx "$MINIO_CONTAINER_NAME"
+}
+
+minio_is_running() {
+  docker inspect -f '{{.State.Running}}' "$MINIO_CONTAINER_NAME" 2>/dev/null | grep -qx 'true'
+}
+
+wait_for_minio() {
+  local health_url attempt
+  health_url="$(minio_host_endpoint)/minio/health/live"
+
+  for attempt in {1..60}; do
+    if curl -fsS "$health_url" >/dev/null 2>&1; then
+      return
+    fi
+  done
+
+  printf 'MinIO did not become healthy at %s\n' "$health_url" >&2
+  exit 1
+}
+
+start_minio_container() {
+  docker run -d \
+    --name "$MINIO_CONTAINER_NAME" \
+    -p "$MINIO_API_PORT:9000" \
+    -p "$MINIO_CONSOLE_PORT:9001" \
+    -e MINIO_ROOT_USER="$MINIO_ROOT_USER" \
+    -e MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
+    -v "$MINIO_DATA_DIR:/data" \
+    "$MINIO_IMAGE" \
+    server /data --console-address ':9001' >/dev/null
+}
+
+ensure_minio_running() {
+  if minio_is_running; then
+    wait_for_minio
+    return
+  fi
+
+  if minio_container_exists; then
+    docker start "$MINIO_CONTAINER_NAME" >/dev/null
+  else
+    start_minio_container
+  fi
+
+  wait_for_minio
+}
+
+ensure_minio_bucket() {
+  local bucket_name="$1"
+  mc_local mb --ignore-existing "local/$bucket_name" >/dev/null
 }
