@@ -1,0 +1,7 @@
+{
+  "customerId": "cust-12345",
+  "name": "Ada Lovelace",
+  "email": "ada@example.com",
+  "plan": "pro",
+  "updatedAt": "2026-05-30T23:00:00Z"
+}

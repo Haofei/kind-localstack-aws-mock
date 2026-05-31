@@ -1,0 +1,42 @@
+fullnameOverride: localstack
+
+updateStrategy:
+  type: Recreate
+
+image:
+  repository: localstack/localstack
+  tag: "2.3.2"
+  pullPolicy: IfNotPresent
+
+mountDind:
+  enabled: false
+
+extraEnvVars:
+  - name: DEFAULT_REGION
+    value: "us-east-1"
+  - name: SERVICES
+    value: "apigateway,cloudformation,dynamodb,events,iam,logs,s3,secretsmanager,sns,sqs,ssm,sts"
+  - name: EAGER_SERVICE_LOADING
+    value: "1"
+  - name: LS_LOG
+    value: "warn"
+
+service:
+  type: NodePort
+  edgeService:
+    nodePort: 31566
+
+persistence:
+  enabled: true
+  storageClass: local-path-retain
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi

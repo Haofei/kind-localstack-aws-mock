@@ -1,0 +1,15 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: aws-mock
+networking:
+  apiServerAddress: "127.0.0.1"
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: __LOCAL_PATH_ROOT__
+        containerPath: /opt/local-path-provisioner
+    extraPortMappings:
+      - containerPort: 31566
+        hostPort: 4566
+        listenAddress: "127.0.0.1"
+        protocol: TCP

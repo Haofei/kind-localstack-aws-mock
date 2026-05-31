@@ -1,0 +1,33 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: localstack-smoke
+  namespace: default
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: aws-cli
+          image: amazon/aws-cli:2.13.28
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: test
+            - name: AWS_SECRET_ACCESS_KEY
+              value: test
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              endpoint="http://localstack.localstack.svc.cluster.local:4566"
+              aws --no-cli-pager --endpoint-url="$endpoint" sts get-caller-identity
+              aws --no-cli-pager --endpoint-url="$endpoint" s3 ls
+              aws --no-cli-pager --endpoint-url="$endpoint" sqs list-queues
+              aws --no-cli-pager --endpoint-url="$endpoint" dynamodb list-tables
